@@ -37,7 +37,9 @@
 #define ENABLE_TAP \
 	false  // monitor accel for (triple) tap events and send them. Uses more cpu,
 		   // disable if problems. Server does nothing with value so disabled atm
+#ifndef SEND_ACCELERATION
 #define SEND_ACCELERATION true  // send linear acceleration to the server
+#endif
 
 #define EXT_SERIAL_COMMANDS false  // Set to true to enable extra serial debug commands
 
@@ -84,7 +86,17 @@
 // Experimental
 #define OPTIMIZE_UPDATES true
 
+#ifndef ESP8266_I2C_SPEED
+#define ESP8266_I2C_SPEED 400000
+#endif
+
+#ifndef I2C_SPEED
+#if ESP8266
+#define I2C_SPEED ESP8266_I2C_SPEED
+#else
 #define I2C_SPEED 400000
+#endif
+#endif
 
 #define COMPLIANCE_MODE true
 #define USE_ATTENUATION COMPLIANCE_MODE&& ESP8266
@@ -111,7 +123,15 @@
 #endif
 
 #ifndef ENABLE_TELEMETRY
-#define ENABLE_TELEMETRY true
+#define ENABLE_TELEMETRY 0
+#endif
+
+#ifndef ENABLE_TELEMETRY_LOGS
+#define ENABLE_TELEMETRY_LOGS ENABLE_TELEMETRY
+#endif
+
+#ifndef TELEMETRY_BROADCAST
+#define TELEMETRY_BROADCAST 0
 #endif
 
 #ifndef TELEMETRY_PORT
