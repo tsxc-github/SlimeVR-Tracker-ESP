@@ -72,7 +72,7 @@
 // #define LED_PIN 2
 // #define LED_INVERTED true
 // #define BATTERY_SHIELD_RESISTANCE 0
-// #define BATTERY_SHIELD_R1 10
-// #define BATTERY_SHIELD_R2 40.2
+#define BATTERY_SHIELD_R1 10
+#define BATTERY_SHIELD_R2 75
 
 // ------------------------------
