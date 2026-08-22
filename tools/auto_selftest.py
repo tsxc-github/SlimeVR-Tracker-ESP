@@ -50,7 +50,7 @@ if getattr(sys, "frozen", False):
 else:
     BASE_DIR = Path(__file__).resolve().parent
 SCRIPT_DIR = BASE_DIR
-DEFAULT_CSV = (SCRIPT_DIR / ".." / "selftest-results.csv").resolve()
+DEFAULT_CSV = Path("selftest-results.csv")  # 相对当前工作目录（exe 双击=exe 所在目录，源码=运行目录）
 
 
 POLL_INTERVAL = 0.3        # 串口轮询间隔（秒）
