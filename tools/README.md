@@ -148,7 +148,7 @@ python tools\auto_selftest.py --firmware x.bin --no-browser
 在项目根目录运行：
 
 ```bat
-build_exe.bat
+build_exe.ps1
 ```
 
 - 自动安装 PyInstaller 并打包，产物：`dist\SlimeVR-SelfTest.exe`（约 12.9MB，含 esptool/pyserial/全部模块，目标机无需装 Python）；
