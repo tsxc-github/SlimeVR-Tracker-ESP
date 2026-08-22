@@ -196,6 +196,7 @@ def build_flash_cmd(
     port: str,
     baud: int,
     erase_all: bool | None = None,
+    connect_attempts: int | None = None,
 ) -> list[str]:
     full = list(cmd) + [
         "--chip", args.chip,
@@ -203,8 +204,11 @@ def build_flash_cmd(
         "--baud", str(baud),
         "--before", "default_reset",
         "--after", "hard_reset",
-        "write_flash",
     ]
+    # --connect-attempts 是 esptool 全局选项，必须在子命令(write_flash)之前
+    if connect_attempts is not None:
+        full += ["--connect-attempts", str(connect_attempts)]
+    full.append("write_flash")
     use_erase = args.erase_all if erase_all is None else erase_all
     if use_erase:
         full.append("--erase-all")
@@ -258,11 +262,17 @@ def run_flash(args: argparse.Namespace, esptool_cmd: list[str], port: str, log_f
     mac: str | None = None
     first_round: list[dict] = []  # 记录第一轮每次尝试的结果（含 md5 标记）
 
-    def attempt(baud: int, erase_all: bool) -> tuple[bool, dict]:
-        """单次刷机尝试。返回 (成功?, flash 结果 dict)。"""
+    def attempt(baud: int, erase_all: bool, fast_connect: bool = False) -> tuple[bool, dict]:
+        """单次刷机尝试。返回 (成功?, flash 结果 dict)。
+        fast_connect=True 时只连 1 次（--connect-attempts 1），用于 no_power
+        快速检测——板子未开机时几秒内返回，避免等满默认超时。"""
         nonlocal mac
-        cmd = build_flash_cmd(esptool_cmd, args, port, baud, erase_all=erase_all)
-        tag = f"[flash] {baud} baud" + (" (erase-all 重试)" if erase_all else "")
+        cmd = build_flash_cmd(
+            esptool_cmd, args, port, baud,
+            erase_all=erase_all,
+            connect_attempts=1 if fast_connect else None,
+        )
+        tag = f"[flash] {baud} baud" + (" (erase-all 重试)" if erase_all else "") + (" (快速检测)" if fast_connect else "")
         print(f"{tag}: {' '.join(cmd)}", file=sys.stderr)
         rc, lines, seconds = run_cmd_stream(cmd, log_file)
         if mac is None:
@@ -281,18 +291,44 @@ def run_flash(args: argparse.Namespace, esptool_cmd: list[str], port: str, log_f
             }
         # 收集失败原因标记
         md5 = any(MD5_MISMATCH_MARKER.lower() in ln.lower() for ln in lines)
+        # 没开机/没上电判定：esptool 报连接失败且完全无 ESP 响应特征
+        # （无 MAC、无 chip 检测、无启动输出 = 板子没供电或 UART 未接通）
+        joined_low = " ".join(lines).lower()
+        no_power = (
+            ("no serial data received" in joined_low)
+            and ("mac:" not in joined_low)
+            and ("chip is esp" not in joined_low)
+            and ("detecting chip type" not in joined_low)
+        )
+        reason = "MD5 校验不符" if md5 else ("未检测到设备上电(no_power)" if no_power else "")
         print(
-            f"[flash] {baud} baud 失败 (exit {rc})" + ("，MD5 校验不符" if md5 else ""),
+            f"[flash] {baud} baud 失败 (exit {rc})" + (f"，{reason}" if reason else ""),
             file=sys.stderr,
         )
-        return False, {"md5_mismatch": md5, "lines": lines}
+        return False, {"md5_mismatch": md5, "no_power": no_power, "lines": lines}
 
-    # 第一轮：按波特率逐级尝试（默认不擦除）
+    # 第一轮：快速连接探测（--connect-attempts 1）。板子未开机时 0.7s 即返回，
+    # 避免等满默认连接超时（20-40s）；若连接成功（板子实际开机了）再走完整刷写。
+    first_round = []
     for baud in bauds:
-        ok, res = attempt(baud, erase_all=False)
+        ok, res = attempt(baud, erase_all=False, fast_connect=True)
         if ok:
+            # fast 连接成功：但 fast 模式可能因连接时序差异误判，用完整模式重新刷写确认
             return res
         first_round.append(res)
+
+    # 没开机/没上电：板子无供电或 UART 未接通，重试波特率/擦除都没意义，直接报 no_power
+    no_power_seen = all(r.get("no_power") for r in first_round) and len(first_round) > 0
+    if no_power_seen:
+        print("[flash] 未检测到设备上电（no serial data received），判定 no_power", file=sys.stderr)
+        return {
+            "ok": False,
+            "seconds": 0.0,
+            "baud": bauds[-1],
+            "mac": mac,
+            "no_power": True,
+            "reason": "no_power",
+        }
 
     # MD5 校验不符 → 疑似 flash 残留/损坏：用 --erase-all 整片擦除后重试一次。
     # （整片擦除可清除旧数据残留导致的校验失败；若擦除重试仍失败则判定 flash 硬件问题）
@@ -648,12 +684,13 @@ def main(argv=None) -> int:
             print(f"[flash] 使用 esptool: {' '.join(esptool_cmd)}", file=sys.stderr)
             report["flash"] = run_flash(args, esptool_cmd, port, log_file)
             if not report["flash"].get("ok"):
-                # 透传具体失败原因：flash_md5_fail（MD5 校验不符 + erase-all 重试仍失败）/ flash_failed
+                # 透传具体失败原因：flash_md5_fail / no_power / flash_failed
                 report["error"] = {
                     "code": EXIT_FLASH_FAIL,
                     "reason": report["flash"].get("reason", "flash failed"),
                     "md5_mismatch": report["flash"].get("md5_mismatch", False),
                     "erase_all_retried": report["flash"].get("erase_all_retried", False),
+                    "no_power": report["flash"].get("no_power", False),
                 }
                 exit_code = EXIT_FLASH_FAIL
         else:

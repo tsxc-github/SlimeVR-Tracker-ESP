@@ -374,6 +374,42 @@ def main(argv=None) -> int:
                 report = {"error": {"code": rc,
                                     "reason": "无输出" + (" | " + " / ".join(err_tail) if err_tail else "")}}
 
+            # ---- no_power（未开机）：不写 CSV，UI 醒目提示，等待开机后自动重测 ----
+            if report.get("flash", {}).get("no_power"):
+                print(
+                    f"[auto] [{datetime.now():%H:%M:%S}] {port} 未开机(no_power)，UI 提示等待开机，不记录…",
+                    file=sys.stderr,
+                )
+                _ui_set(ui, "no_power", port=port, data={"mac": report.get("flash", {}).get("mac")})
+                # 等待开机：每 3s 重测，直到刷机成功/换其他失败，或端口消失（拔出）
+                while True:
+                    time.sleep(3.0)
+                    if port not in list_devices():
+                        print(f"[auto] {port} 在等待开机时被拔出", file=sys.stderr)
+                        last_tested = None
+                        break
+                    # 先切 testing：激活进度条区域（即使本次仍 no_power，刷机阶段的进度也能显示）
+                    _ui_set(ui, "testing", port=port)
+                    try:
+                        rc, stdout_text, stderr_text = _run_once()
+                    except (subprocess.TimeoutExpired, Exception):  # noqa: BLE001
+                        continue
+                    rpt: dict = {}
+                    if (stdout_text or "").strip():
+                        try:
+                            rpt = json.loads(stdout_text)
+                        except json.JSONDecodeError:
+                            rpt = {}
+                    if rpt.get("flash", {}).get("no_power"):
+                        # 仍未开机：切回 no_power 醒目提醒（进度条区域会随 renderState 重建）
+                        _ui_set(ui, "no_power", port=port, data={"mac": rpt.get("flash", {}).get("mac")})
+                        continue
+                    # 开机成功（或换成了其他失败）：保持 testing，进度条继续
+                    report = rpt
+                    break
+                if port not in list_devices():
+                    continue  # 拔出，回到循环顶部
+
             row = flatten(port, hwid, rc, report)
             append_csv(csv_path, row)
             res = row["result"] or "TIMEOUT"

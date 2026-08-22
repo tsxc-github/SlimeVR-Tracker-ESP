@@ -302,6 +302,12 @@ PAGE_HTML = """<!DOCTYPE html>
   #main.testing { background:#1f2a3a; }
   #main.pass    { background:linear-gradient(160deg,#0d3b1e,#0e6b2e); }
   #main.fail    { background:linear-gradient(160deg,#4a1210,#8b1e1a); }
+  #main.no_power { background:linear-gradient(160deg,#4a3508,#8a5f10); }
+  /* no_power 警示闪烁 */
+  @keyframes blink { 0%,100% { opacity:1; } 50% { opacity:0.35; } }
+  #np-title { font-size:12vh; font-weight:900; animation: blink 1.2s ease-in-out infinite; }
+  #np-sub   { font-size:4.5vh; margin-top:2vh; color:rgba(255,230,150,0.95); }
+  #np-hint  { font-size:2.6vh; margin-top:1.5vh; color:rgba(255,230,150,0.6); }
 
   #state-title { font-size:9vh; font-weight:800; letter-spacing:0.5vh; }
   #state-sub   { font-size:3.4vh; margin-top:1.2vh; color:rgba(230,237,243,0.85); }
@@ -532,6 +538,14 @@ function renderState(s) {
     els.title.textContent = '测试中…';
     els.sub.textContent = '端口 ' + esc(s.port || '');
     updateProgress(s.progress || {});
+  } else if (s.state === 'no_power') {
+    // 未开机：醒目提醒工作人员给板子上电（不记录结果）
+    // 保留进度条区域：开机后刷机进度条能继续显示，不被警告覆盖
+    els.main.innerHTML =
+      '<div id="np-title">⚠ 请开机</div>' +
+      '<div id="np-sub">板子未上电！请打开电源开关</div>' +
+      '<div id="np-hint">端口 ' + esc(s.port || '') + ' · 开机后自动继续测试</div>';
+    updateProgress(s.progress || {});
   } else if (s.state === 'pass' || s.state === 'fail') {
     const ok = s.state === 'pass';
     els.main.innerHTML = '';
@@ -583,8 +597,9 @@ function onStatus(s) {
     // 声音解锁状态变化（仍在 waiting）：刷新按钮区
     renderState(s);
     lastUnlocked = s.sound_unlocked;
-  } else if (s.state === 'testing') {
-    // 同一状态内（刷机进度）：只更新进度条，绝不重建 DOM
+  } else if (s.state === 'testing' || s.state === 'no_power') {
+    // 同一状态内（刷机进度 / 未开机等开机）：只更新进度条，绝不重建 DOM
+    // （no_power 时警告已在 renderState 渲染，此处仅推进度条，避免警告覆盖进度）
     updateProgress(s.progress || {});
   }
 }
