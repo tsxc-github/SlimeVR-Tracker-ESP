@@ -39,6 +39,9 @@ from pathlib import Path
 
 SELFTEST_MARKER = "[SELFTEST]"
 
+# 刷机进度回调（可选）：由外部注入 (stage, percent, msg)，用于 UI 进度条
+_G_PROGRESS_CB = None  # type: ignore[assignment]
+
 # ---- 默认参数（针对 ESP-12F / ESP8266 标定） ----
 DEFAULT_CHIP = "esp8266"
 DEFAULT_FLASH_BAUD = 2000000
@@ -221,10 +224,82 @@ def build_flash_cmd(
     return full
 
 
+def _notify_progress(stage, percent, msg):
+    """推送刷机进度给外部回调（如 UI 进度条）。"""
+    cb = _G_PROGRESS_CB
+    if cb is not None:
+        try:
+            cb(stage, percent, msg)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def run_cmd_stream(cmd: list[str], log_file) -> tuple[int, list[str], float]:
-    """运行子命令，逐行回显到 stderr 并写入日志。返回 (returncode, 全部行, 耗时秒)。"""
+    """运行子命令，逐行回显到 stderr 并写入日志。返回 (returncode, 全部行, 耗时秒)。
+    frozen(exe) 模式下 esptool 是打包模块，用内联 esptool.main() 替代 subprocess。"""
     start = time.monotonic()
     lines: list[str] = []
+
+    # ---- frozen 模式：内联调用 esptool（捕获输出逐行解析） ----
+    if getattr(sys, "frozen", False):
+        try:
+            import io as _io
+            import threading as _th
+            import esptool as _esptool
+        except ImportError:
+            return 1, ["esptool 模块不可用"], 0.0
+
+        # cmd = [python, -m, esptool, ...] → 提取 esptool 后的 argv
+        esptool_argv = cmd
+        for i, c in enumerate(cmd):
+            if c.endswith("esptool") or c == "esptool":
+                esptool_argv = cmd[i + 1:]
+                break
+
+        class _LineWriter:
+            """把写入流按行切分，喂给进度解析（模拟逐行输出）。"""
+            def __init__(self):
+                self.buf = ""
+            def write(self, s):
+                self.buf += s
+                while "\n" in self.buf:
+                    line, self.buf = self.buf.split("\n", 1)
+                    line = line.rstrip("\r")
+                    lines.append(line)
+                    print(line, file=sys.stderr)
+                    if log_file:
+                        log_file.write(line + "\n")
+                        log_file.flush()
+                    _parse_progress_line(line)
+                return len(s)
+            def flush(self):
+                if self.buf.strip():
+                    line = self.buf.rstrip("\r")
+                    lines.append(line)
+                    print(line, file=sys.stderr)
+                    if log_file:
+                        log_file.write(line + "\n")
+                        log_file.flush()
+                    _parse_progress_line(line)
+                    self.buf = ""
+
+        old_stdout, old_stderr = sys.stdout, sys.stderr
+        lw = _LineWriter()
+        sys.stdout = lw
+        sys.stderr = lw
+        try:
+            rc = _esptool.main(esptool_argv)
+        except SystemExit as e:
+            rc = int(e.code or 0)
+        except Exception as e:  # noqa: BLE001
+            lines.append(f"A fatal error occurred: {e}")
+            print(lines[-1], file=sys.stderr)
+            rc = 1
+        finally:
+            lw.flush()
+            sys.stdout, sys.stderr = old_stdout, old_stderr
+        return rc, lines, time.monotonic() - start
+
     proc = subprocess.Popen(
         cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, errors="replace",
@@ -237,6 +312,25 @@ def run_cmd_stream(cmd: list[str], log_file) -> tuple[int, list[str], float]:
         if log_file:
             log_file.write(line + "\n")
             log_file.flush()
+        # 实时解析 esptool 刷机进度并推送
+        low = line.lower()
+        try:
+            if "erasing flash" in low:
+                _notify_progress("erase", None, "擦除 Flash…")
+            elif "writing at 0x" in low and "%" in line:
+                m = re.search(r"([\d.]+)%\s+(\d+)/(\d+)\s+bytes", line)
+                if m:
+                    pct = float(m.group(1))
+                    done_b, total_b = int(m.group(2)), int(m.group(3))
+                    _notify_progress("flash", pct, f"写入固件 {done_b//1024}K / {total_b//1024}K")
+            elif "verifying written data" in low:
+                _notify_progress("verify", None, "校验固件…")
+            elif "hash of data verified" in low:
+                _notify_progress("verify", 100, "校验完成")
+            elif "hard resetting" in low:
+                _notify_progress("test", None, "复位，开始自检…")
+        except Exception:  # noqa: BLE001
+            pass
     proc.wait()
     return proc.returncode, lines, time.monotonic() - start
 
@@ -637,8 +731,11 @@ def print_human(report: dict) -> None:
 # =====================================================================
 # 主流程
 # =====================================================================
-def main(argv=None) -> int:
+def main(argv=None, progress_cb=None) -> int:
+    """argv: 命令行参数列表；progress_cb: 可选回调 (stage, percent, msg)，刷机进度实时推送。"""
     args = parse_args(argv)
+    global _G_PROGRESS_CB
+    _G_PROGRESS_CB = progress_cb
 
     if not args.no_flash and not args.firmware:
         print("错误：--no-flash 之外必须提供 --firmware", file=sys.stderr)

@@ -317,7 +317,7 @@ selftest-flash --port COM5 --firmware dist/firmware-factory.bin
 - 风险：按当前“只查 μ”判据会漏检这类潜在坏板（σ 大预示传感器松动/接触不良/器件劣化）；
 - **建议**：在 finalize() 的 μ 判定后追加——`max(σ_x, σ_y, σ_z) > 1.5 °/s → FAIL DRIFT_NOISE`（σ 只统计干净样本，敲桌扰动已被剔除，不影响）；M2 收尾用更多样本复核门限值。
 
-**坏板参考（4 类原因，全部稳定 FAIL）**：
+**坏板参考（5 类原因，全部稳定 FAIL）**：
 
 | 日志（时间戳） | 原因码 | 特征 |
 |---|---|---|
@@ -325,6 +325,7 @@ selftest-flash --port COM5 --firmware dist/firmware-factory.bin
 | 212408 / 212440 / 212846 / 212909 / 212913 | `DRIFT_NOISE` | ESP8266EX（MAC d8:bf:c0:05:bb:8c），IMU 在，陀螺 z 轴均值 ≈ -8.5°/s、σ≈0.8，噪声异常；5 次中 4 次 `DRIFT_NOISE`，1 次（212440）因干净率 50% 判 `NOT_AT_REST` |
 | **225620 / 230101 / 230645** | **`NO_IMU`** | **三块 ESP8266EX 参考板（MAC 60:01:94:22:68:a6、60:01:94:25:94:94、d8:bf:c0:fa:df:83），均为 IMU 虚焊。第一块 I2C 总线完全不通：`Can't clear I2C bus, error 3`、0x01–0x7f 全地址事务失败；后两块无总线错误但同样 0 sensor configured。WiFi 均正常（8/5/4 AP）→ 主控/射频好，故障在 IMU 焊接/走线/供电。三块均稳定输出 `RESULT=FAIL drift=false wifi=true reason=NO_IMU`，验证 NO_IMU 分支稳定与 WiFi 独立判定符合 §5.4 设计** |
 | **2308xx（2026-08-23）** | **`FLASH_MD5_FAIL`** | **ESP8266EX（MAC 40:f5:20:cc:a2:ba），固件刷写校验失败：esptool 报 `MD5 of file does not match data in flash`（Input MD5 535b… vs Flash MD5 65b5…，写入内容与预期不符）；2000000 与 1500000 均触发，**`--erase-all` 整片擦除重试仍失败** → 判定 flash 硬件故障（非残留问题）。工具新增检测：MD5 不符自动 erase-all 重试一次，仍失败报 `reason=flash_md5_fail`（退出码 3），详见 §8.2** |
+| **2308xx（2026-08-23）** | **`NO_POWER`** | **板子插入但未上电/未开机：esptool 报 `Failed to connect to Espressif device: No serial data received`，且无 MAC、无 chip 检测、无任何 ESP 响应（CH340 在线但 ESP 无供电）。工具新增检测：连接失败且完全无响应特征 → 判 `reason=no_power`（退出码 3），不触发 erase-all 重试（没开机重试无意义）** |
 
 **初步结论**：v1 阈值（μ≤1.5、σ 恒速 0.5、accel∈[0.8,1.2]g、干净率≥60%、WiFi≥1 AP）对已收集数据**分离良好**（好板 4/4 PASS，坏板 9/9 FAIL）。距 §10 完整标定还差：每板 ≥20 次统计、敲击容错验证、无网屏蔽盒验证。
 
@@ -376,6 +377,7 @@ selftest-flash --port COM5 --firmware dist/firmware-factory.bin
 | v5 | 标定数据收集（2026-08-22）：好板 ×7 PASS（跨 ESP8285H16/N08、ESP8266EX）；坏板 3 类——DATA_ERROR（旧构建）、DRIFT_NOISE ×5（z 轴 μ≈-8.5°/s 稳定 FAIL）、NO_IMU ×3（虚焊，reason=NO_IMU、wifi=true 稳定）。v1 阈值对现有数据分离良好，详见 §10.1 |
 | v6 | 工具完善（2026-08-23）：① 全自动流水线 `auto_selftest.py`（插拔即测+CSV+Web UI+声音门禁+刷机进度条+防多开）落地；② 波特率默认 2000000（失败降 1500000→921600→460800→115200，后收窄为最低 1500000）；③ `--erase-all` 默认关（自检无状态、不写 NVS，仅擦写入区更快）；④ **M4 取消**（PIO 钩子/`--batch` 被流水线取代，JSON 已覆盖） |
 | v7 | 刷机容错（2026-08-23）：① CSV 记录 MAC（CH340 USB 信息相同，MAC 才是板级唯一标识）+ 历史反查回填；② 波特率最低限 1500000；③ **MD5 校验失败检测**：`MD5 of file does not match data in flash` → 自动 `--erase-all` 重试一次，仍失败判定 flash 硬件故障（`flash_md5_fail`）；真机验证（MAC 40:f5:20:cc:a2:ba）触发完整链路 |
+| v8 | 未上电检测（2026-08-23）：板子插入但未开机——esptool 报 `Failed to connect to Espressif device: No serial data received` 且无任何 ESP 响应特征（无 MAC/chip 检测）→ 判 `reason=no_power`（退出码 3），跳过 erase-all 重试；坏板参考扩至 5 类 |
 
 ## 附录 B：相关现有代码位置（参考）
 

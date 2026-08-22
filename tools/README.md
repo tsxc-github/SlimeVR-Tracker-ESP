@@ -143,6 +143,20 @@ python tools\auto_selftest.py --firmware x.bin --no-browser
 - 实现：`tools/selftest_ui.py`，纯 Python 标准库（`http.server` + 内嵌 HTML/JS），零额外依赖；
 - 容错：UI 启动/更新失败只警告，不影响刷机/自检主流程。
 
+## 打包为单文件 exe（产线免环境）
+
+在项目根目录运行：
+
+```bat
+build_exe.bat
+```
+
+- 自动安装 PyInstaller 并打包，产物：`dist\SlimeVR-SelfTest.exe`（约 12.9MB，含 esptool/pyserial/全部模块，目标机无需装 Python）；
+- 单文件自包含：`auto_selftest.py` 已内嵌刷机（原 selftest_flash）与 Web UI（原 selftest_ui）逻辑，PyInstaller 只需打包这一个入口脚本；
+- **双击即用**：把 exe 和 `firmware.bin` 放同一目录，双击 exe 自动开浏览器显示结果，插板即测、拔板即停；
+- exe 缺省自动查找同目录 `firmware.bin`（找不到再找 `..\.pio\build\BOARD_SLIMEVR\firmware.bin`）；命令行仍可用 `--firmware` 指定；
+- 产线场景建议：`dist\SlimeVR-SelfTest.exe` + `firmware.bin` 一起分发，拷贝到任意产线电脑即可用。
+
 ## 主要参数
 
 | 参数 | 默认 | 说明 |
