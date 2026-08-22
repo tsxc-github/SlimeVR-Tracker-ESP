@@ -114,6 +114,12 @@ class SoftFusionSensor : public Sensor {
 
 		calibrator.scaleAccelSample(accelData);
 
+		// 自检钩子：记录最近一次缩放的原始加速度（m/s²）
+		m_selftestAccel[0] = static_cast<float>(accelData[0]);
+		m_selftestAccel[1] = static_cast<float>(accelData[1]);
+		m_selftestAccel[2] = static_cast<float>(accelData[2]);
+		m_selftestCounter++;
+
 		m_fusion.updateAcc(accelData, calibrator.getAccelTimestep());
 
 		calibrator.provideAccelSample(xyz);
@@ -125,6 +131,12 @@ class SoftFusionSensor : public Sensor {
 			   static_cast<sensor_real_t>(xyz[1]),
 			   static_cast<sensor_real_t>(xyz[2])};
 		calibrator.scaleGyroSample(gyroData);
+
+		// 自检钩子：记录最近一次缩放的原始陀螺（rad/s）
+		m_selftestGyro[0] = static_cast<float>(gyroData[0]);
+		m_selftestGyro[1] = static_cast<float>(gyroData[1]);
+		m_selftestGyro[2] = static_cast<float>(gyroData[2]);
+
 		m_fusion.updateGyro(gyroData, calibrator.getGyroTimestep());
 
 		calibrator.provideGyroSample(xyz);
@@ -253,6 +265,7 @@ public:
 				},
 			});
 			if (overwhelmed) {
+				m_selftestDrops++;  // FIFO 溢出 = 丢样本（自检 DATA_ERROR 依据）
 				calibrator.signalOverwhelmed();
 			}
 			if (!m_fusion.isUpdated()) {
@@ -274,6 +287,16 @@ public:
 			markRestCalibrationComplete();
 		}
 	}
+
+	bool getRawSample(Sensor::RawSample& out) final {
+		out.counter = m_selftestCounter;
+		std::memcpy(out.gyroRadS, m_selftestGyro, sizeof(m_selftestGyro));
+		std::memcpy(out.accelMps2, m_selftestAccel, sizeof(m_selftestAccel));
+		out.drops = m_selftestDrops;
+		return true;
+	}
+
+	bool getRestDetected() final { return m_fusion.getRestDetected(); }
 
 	void motionSetup() final {
 		if (!detected()) {
@@ -385,6 +408,12 @@ public:
 	uint32_t m_lastTemperaturePacketSent = 0;
 
 	RestCalibrationDetector calibrationDetector;
+
+	// 自检采样钩子：最近一次缩放的原始样本（陀螺 rad/s、加速度 m/s²）
+	uint32_t m_selftestCounter = 0;
+	uint32_t m_selftestDrops = 0;
+	float m_selftestGyro[3] = {0, 0, 0};
+	float m_selftestAccel[3] = {0, 0, 0};
 
 	SoftFusion::MagDriver magDriver;
 

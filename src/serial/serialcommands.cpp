@@ -370,6 +370,15 @@ void cmdGet(CmdParser* parser) {
 			WiFi.begin();
 		}
 	}
+
+	if (parser->equalCmdParam(1, "SELFTEST")) {
+		if (selfTestManager.isRunning()) {
+			logger.info("[SELFTEST] already running");
+		} else {
+			logger.info("[SELFTEST] starting fast profile...");
+			selfTestManager.startFastProfile();
+		}
+	}
 }
 
 void cmdReboot(CmdParser* parser) {

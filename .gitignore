@@ -8,3 +8,9 @@ compile_commands.json
 node_modules/
 dist/
 .nix-platformio
+
+# 自检/刷机工具运行时产物
+logs/
+tools/__pycache__/
+selftest-results.csv
+selftest-summary-by-mac.csv

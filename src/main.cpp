@@ -31,6 +31,7 @@
 #include "globals.h"
 #include "logging/Logger.h"
 #include "ota.h"
+#include "selftest/SelfTestManager.h"
 #include "serial/serialcommands.h"
 #include "status/TPSCounter.h"
 
@@ -44,6 +45,7 @@ SlimeVR::Network::Manager networkManager;
 SlimeVR::Network::Connection networkConnection;
 SlimeVR::WiFiNetwork wifiNetwork;
 SlimeVR::WifiProvisioning wifiProvisioning;
+SlimeVR::SelfTestManager selfTestManager;
 
 SlimeVR::Debugging::Benchmark tpsCounterBM{"tpsCounter.update()"};
 SlimeVR::Debugging::Benchmark globalTimerBM{"globalTimer.tick()"};
@@ -156,6 +158,9 @@ void setup() {
 
 	sensorManager.postSetup();
 
+	// 上电自检：SELFTEST_FAST 构建会在后台跑快速档并输出 [SELFTEST] 协议行
+	selfTestManager.setup();
+
 	loopTime = micros();
 	tpsCounter.reset();
 }
@@ -184,6 +189,9 @@ void loop() {
 	sensorManagerBM.before();
 	sensorManager.update();
 	sensorManagerBM.after();
+
+	// 自检状态机（采样需在 sensorManager.update() 之后读取最新样本）
+	selfTestManager.update();
 
 	batteryBM.before();
 	battery.Loop();

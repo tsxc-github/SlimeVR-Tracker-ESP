@@ -99,6 +99,23 @@ public:
 	const Quat& getFusedRotation() { return fusedRotation; };
 	bool hasNewDataToSend() { return newFusedRotation || newAcceleration; };
 	inline bool hasCompletedRestCalibration() { return restCalibrationComplete; }
+
+	// —— 自检（SELFTEST）用原始样本钩子 ——
+	// gyroRadS 单位为 rad/s、accelMps2 单位为 m/s²（均为缩放后的原始读数，非融合输出）。
+	// counter 每来一个新样本 +1，供自检按变化去重消费；drops 为 FIFO 溢出/丢样本计数。
+	struct RawSample {
+		uint32_t counter = 0;
+		float gyroRadS[3] = {0, 0, 0};
+		float accelMps2[3] = {0, 0, 0};
+		uint32_t drops = 0;
+	};
+	// 返回 false 表示该传感器不支持提供原始样本（自检按无 IMU 处理）
+	virtual bool getRawSample(RawSample& out) {
+		(void)out;
+		return false;
+	}
+	// 融合静止检测（仅作 NOT_AT_REST 的辅助佐证，不用于过滤扰动）
+	virtual bool getRestDetected() { return false; }
 	void setFlag(SensorToggles toggle, bool state);
 	[[nodiscard]] virtual bool isFlagSupported(SensorToggles toggle) const {
 		return false;
