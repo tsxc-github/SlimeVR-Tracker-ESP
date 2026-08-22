@@ -807,6 +807,12 @@ def reset_board(ser) -> None:
 # esptool 调用
 # =====================================================================
 def find_esptool() -> list[str]:
+    # frozen(exe) 模式：esptool 已打包进 exe，run_cmd_stream 内联调用 esptool.main，
+    # argv 提取依赖 [python, -m, esptool, ...] 形态；不能去 PATH 找 esptool.exe
+    # （用户机器若装了 esptool 会返回 C:\...\Scripts\esptool.EXE，提取错位报
+    # "No such command"），所以 frozen 下固定返回 python -m esptool 形态。
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "-m", "esptool"]
     for name in ("esptool.py", "esptool"):
         path = shutil.which(name)
         if path:
@@ -907,9 +913,11 @@ def run_cmd_stream(cmd: list[str], log_file) -> tuple[int, list[str], float]:
             return 1, ["esptool 模块不可用"], 0.0
 
         # cmd = [python, -m, esptool, ...] → 提取 esptool 后的 argv
+        # 不区分大小写：支持 esptool / esptool.EXE / esptool.py 任何形式
         esptool_argv = cmd
         for i, c in enumerate(cmd):
-            if c.endswith("esptool") or c == "esptool":
+            base = os.path.basename(c).lower()
+            if base == "esptool" or base.startswith("esptool."):
                 esptool_argv = cmd[i + 1:]
                 break
 
