@@ -51,6 +51,7 @@ else:
     BASE_DIR = Path(__file__).resolve().parent
 SCRIPT_DIR = BASE_DIR
 DEFAULT_CSV = Path("selftest-results.csv")  # 相对当前工作目录（exe 双击=exe 所在目录，源码=运行目录）
+DEFAULT_VID_PID = "1A86:7523"  # CH340C 固定 USB VID:PID，用于排除系统自带串口（空字符串=不过滤）
 
 
 POLL_INTERVAL = 0.3        # 串口轮询间隔（秒）
@@ -1504,14 +1505,27 @@ def sf_main(argv=None, progress_cb=None) -> int:
 
 
 
-def list_devices() -> dict[str, str]:
-    """返回 {设备名: hwid}，如 {"COM5": "USB VID:PID=1A86:7523 ..."}。"""
+def list_devices(vid_pid: str = DEFAULT_VID_PID) -> dict[str, str]:
+    """返回 {设备名: hwid}，如 {"COM5": "USB VID:PID=1A86:7523 ..."}。
+    只认匹配 VID:PID 的串口（默认 CH340C 1A86:7523），排除系统自带串口；
+    vid_pid 为空字符串时不过滤。"""
     try:
         from serial.tools import list_ports as lp
     except ImportError:
         print("错误：缺少 pyserial，请先执行：pip install pyserial", file=sys.stderr)
         return {}
-    return {p.device: (p.hwid or "") for p in lp.comports() if p.device}
+    out: dict[str, str] = {}
+    want = vid_pid.lower().replace("vid:pid=", "") if vid_pid else None
+    for p in lp.comports():
+        if not p.device:
+            continue
+        hwid = p.hwid or ""
+        if want is not None:
+            # hwid 形如 "USB VID:PID=1A86:7523 SER=..."，大小写不敏感匹配
+            if f"vid:pid={want}" not in hwid.lower():
+                continue
+        out[p.device] = hwid
+    return out
 
 
 def flatten(port: str, hwid: str, code: int, report: dict) -> dict:
@@ -1593,6 +1607,7 @@ def auto_parse_args(argv=None) -> argparse.Namespace:
                    help="合并固件 bin；缺省自动查找 exe/脚本同目录或 ../.pio/build 下的 firmware.bin")
     p.add_argument("--csv", default=str(DEFAULT_CSV), help=f"CSV 汇总文件（默认 {DEFAULT_CSV}）")
     p.add_argument("--port-prefix", default="COM", help="只认该前缀的串口（默认 COM，可设如 ACM/ttyUSB）")
+    p.add_argument("--vid-pid", default=DEFAULT_VID_PID, help=f"只认该 USB VID:PID 的串口（默认 {DEFAULT_VID_PID}，CH340C；空字符串=不过滤）")
     p.add_argument("--chip", default=None, help="透传给刷机工具")
     p.add_argument("--no-erase-all", action="store_true", help="刷机不整片擦除（默认擦除）")
     p.add_argument("--flash-mode", default=None, help="透传 flash 模式")
@@ -1678,7 +1693,7 @@ def main(argv=None) -> int:
 
     try:
         while True:
-            devices = list_devices()
+            devices = list_devices(vid_pid=args.vid_pid)
 
             # ---- 空闲：等上一块拔出 ----
             if last_tested is not None:
@@ -1700,7 +1715,7 @@ def main(argv=None) -> int:
             hwid = devices[port]
             # 去抖：等端口稳定存在（避免插拔抖动/驱动枚举未完成）
             time.sleep(DEBOUNCE_S)
-            devices2 = list_devices()
+            devices2 = list_devices(vid_pid=args.vid_pid)
             if port not in devices2:
                 print(f"[auto] {port} 消失（插拔抖动？），继续等待…", file=sys.stderr)
                 continue
@@ -1712,12 +1727,12 @@ def main(argv=None) -> int:
             if ui is not None:
                 _ui_set(ui, "waiting", port=port)  # waiting 区会显示解锁按钮
                 while not ui.status.sound_unlocked:
-                    if port not in list_devices():
+                    if port not in list_devices(vid_pid=args.vid_pid):
                         print(f"[auto] {port} 在等待解锁时被拔出，重新等待…", file=sys.stderr)
                         last_tested = None
                         break
                     time.sleep(0.3)
-                if port not in list_devices():
+                if port not in list_devices(vid_pid=args.vid_pid):
                     continue  # 已拔出，回到循环顶部
                 print(f"[auto] 声音已解锁，开始测试 {port}", file=sys.stderr)
 
@@ -1820,7 +1835,7 @@ def main(argv=None) -> int:
                 # 等待开机：每 3s 重测，直到刷机成功/换其他失败，或端口消失（拔出）
                 while True:
                     time.sleep(3.0)
-                    if port not in list_devices():
+                    if port not in list_devices(vid_pid=args.vid_pid):
                         print(f"[auto] {port} 在等待开机时被拔出", file=sys.stderr)
                         last_tested = None
                         break
@@ -1843,7 +1858,7 @@ def main(argv=None) -> int:
                     # 开机成功（或换成了其他失败）：保持 testing，进度条继续
                     report = rpt
                     break
-                if port not in list_devices():
+                if port not in list_devices(vid_pid=args.vid_pid):
                     continue  # 拔出，回到循环顶部
 
             row = flatten(port, hwid, rc, report)
