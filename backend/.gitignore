@@ -1,0 +1,4 @@
+# FastAPI 运行时产物
+backend/__pycache__/
+backend/*.pyc
+backend/battery_stats.db
