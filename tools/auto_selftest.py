@@ -50,7 +50,7 @@ if getattr(sys, "frozen", False):
 else:
     BASE_DIR = Path(__file__).resolve().parent
 SCRIPT_DIR = BASE_DIR
-DEFAULT_CSV = Path("selftest-results.csv")  # 相对当前工作目录（exe 双击=exe 所在目录，源码=运行目录）
+DEFAULT_CSV = SCRIPT_DIR / "selftest-results.csv"  # 相对工具自身目录：exe 模式=exe 所在目录，源码模式=tools/ 目录（不依赖启动时的 cwd）
 DEFAULT_VID_PID = "1A86:7523"  # CH340C 固定 USB VID:PID，用于排除系统自带串口（空字符串=不过滤）
 
 
