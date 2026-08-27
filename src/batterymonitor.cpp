@@ -25,7 +25,6 @@
 #include "GlobalVars.h"
 
 #if ESP8266
-#include <EEPROM.h>
 #endif
 
 #if ESP8266 \
@@ -52,17 +51,20 @@ void BatteryMonitor::Setup() {
 	}
 #endif
 
-	// ---- 累计使用时间：从 EEPROM 恢复 ----
+	// ---- 累计使用时间：从 RTC memory 恢复（不碰 flash/WiFi 凭据） ----
 #if ESP8266
-	EEPROM.begin(16);
-	uint32_t magic = 0;
-	EEPROM.get(0, magic);
-	if (magic == BATTERY_EEPROM_MAGIC) {
-		EEPROM.get(BATTERY_EEPROM_OFFSET_SECONDS, m_totalSeconds);
-		m_Logger.info("Restored accumulated usage: %lus", (unsigned long)m_totalSeconds);
+	uint32_t rtcData[2] = {0, 0};
+	if (ESP.rtcUserMemoryRead(0, rtcData, sizeof(rtcData))) {
+		if (rtcData[0] == BATTERY_RTC_MAGIC) {
+			m_totalSeconds = rtcData[BATTERY_RTC_SLOT_SECONDS];
+			m_Logger.info("Restored accumulated usage: %lus", (unsigned long)m_totalSeconds);
+		} else {
+			m_totalSeconds = 0;
+			m_Logger.info("No usage record, starting from 0");
+		}
 	} else {
 		m_totalSeconds = 0;
-		m_Logger.info("No usage record, starting from 0");
+		m_Logger.warn("RTC memory read failed");
 	}
 	m_lastUptimeMark = millis();
 #endif
@@ -201,10 +203,9 @@ void BatteryMonitor::Loop() {
 		m_lastUptimeMark = millis();
 		if (!m_charging) {
 			m_totalSeconds += 60;
-		// 写 EEPROM（累计值 + magic）
-		EEPROM.put(0, (uint32_t)BATTERY_EEPROM_MAGIC);
-		EEPROM.put(BATTERY_EEPROM_OFFSET_SECONDS, m_totalSeconds);
-		EEPROM.commit();
+			// 写 RTC memory（累计值 + magic），不碷 flash/WiFi 凭据
+			uint32_t rtcData[2] = {BATTERY_RTC_MAGIC, m_totalSeconds};
+			ESP.rtcUserMemoryWrite(0, rtcData, sizeof(rtcData));
 		}
 	}
 #endif

@@ -70,10 +70,10 @@
 #define ADCMultiplier 3.3 / 1023.0 * 14.2 / 9.1
 #endif
 
-// ---- 累计使用时间持久化（ESP8266 EEPROM） ----
-// EEPROM 地址布局：0-3 = magic，4-7 = 累计秒数（uint32），8+ 保留
-#define BATTERY_EEPROM_MAGIC 0x53563031  // "SV01"
-#define BATTERY_EEPROM_OFFSET_SECONDS 4
+// ---- 糋积使用时间持久化：ESP8266 RTC memory（不碷 flash/WiFi 凭据） ----
+// RTC memory 使用 2 个 32bit 档：[0]=magic, [1]=糋积秒数
+#define BATTERY_RTC_MAGIC 0x53563031       // "SV01"
+#define BATTERY_RTC_SLOT_SECONDS 1
 
 class BatteryMonitor {
 public:
