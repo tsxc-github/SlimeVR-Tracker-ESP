@@ -24,9 +24,19 @@
 
 #include "GlobalVars.h"
 
+#if ESP8266
+#include <EEPROM.h>
+#endif
+
 #if ESP8266 \
 	&& (BATTERY_MONITOR == BAT_INTERNAL || BATTERY_MONITOR == BAT_INTERNAL_MCP3021)
 ADC_MODE(ADC_VCC);
+#endif
+
+// ---- HTTP 上报（编译期宏控制；未定义 REPORT_SERVER_URL 时完全禁用） ----
+#ifdef REPORT_SERVER_URL
+#include <ESP8266WiFi.h>
+#include <ESP8266HTTPClient.h>
 #endif
 
 void BatteryMonitor::Setup() {
@@ -40,6 +50,21 @@ void BatteryMonitor::Setup() {
 	if (address == 0) {
 		m_Logger.error("MCP3021 not found on I2C bus");
 	}
+#endif
+
+	// ---- 累计使用时间：从 EEPROM 恢复 ----
+#if ESP8266
+	EEPROM.begin(16);
+	uint32_t magic = 0;
+	EEPROM.get(0, magic);
+	if (magic == BATTERY_EEPROM_MAGIC) {
+		EEPROM.get(BATTERY_EEPROM_OFFSET_SECONDS, m_totalSeconds);
+		m_Logger.info("Restored accumulated usage: %lus", (unsigned long)m_totalSeconds);
+	} else {
+		m_totalSeconds = 0;
+		m_Logger.info("No usage record, starting from 0");
+	}
+	m_lastUptimeMark = millis();
 #endif
 }
 
@@ -94,25 +119,40 @@ void BatteryMonitor::Loop() {
 #endif
 		if (voltage > 0)  // valid measurement
 		{
-			// Estimate battery level, 3.2V is 0%, 4.17V is 100% (1.0)
-			if (voltage > 3.975f) {
-				level = (voltage - 2.920f) * 0.8f;
-			} else if (voltage > 3.678f) {
-				level = (voltage - 3.300f) * 1.25f;
-			} else if (voltage > 3.489f) {
-				level = (voltage - 3.400f) * 1.7f;
-			} else if (voltage > 3.360f) {
-				level = (voltage - 3.300f) * 0.8f;
+			// ---- 电量曲线：分段线性逼近典型 LiPo OCV-SOC 放电曲线 ----
+			// 满电 4.2V=100%，3.2V=0%。平台期（3.7~3.9V）变化最缓（真实曲线最平），
+			// 低端（<3.5V）加速下降，与真实锂电放电特性一致，避免"前慢后快"跳变。
+			float raw;
+			if (voltage > 3.90f) {
+				// 满电区（4.2~3.9V）：斜率缓
+				raw = 0.80f + (voltage - 3.90f) * 0.667f;      // 3.9V=80%, 4.2V=100%
+			} else if (voltage > 3.70f) {
+				// 平台期（3.9~3.7V）：变化最缓（真实曲线最平）
+				raw = 0.60f + (voltage - 3.70f) * 1.00f;      // 3.7V=60%, 3.9V=80%
+			} else if (voltage > 3.50f) {
+				// 中段（3.7~3.5V）
+				raw = 0.35f + (voltage - 3.50f) * 1.25f;      // 3.5V=35%, 3.7V=60%
+			} else if (voltage > 3.30f) {
+				// 低端（3.5~3.3V）：加速下降
+				raw = 0.05f + (voltage - 3.30f) * 1.50f;      // 3.3V=5%, 3.5V=35%
 			} else {
-				level = (voltage - 3.200f) * 0.3f;
+				// 截止区（3.3~3.2V）
+				raw = (voltage - 3.20f) * 0.50f;               // 3.2V=0%, 3.3V=5%
+			}
+			// ---- 一阶低通滤波（平滑 ADC/采样抖动） ----
+			if (m_filteredLevel < 0) {
+				m_filteredLevel = raw;  // 首次直接采用
+			} else {
+				m_filteredLevel = m_filteredLevel * (1.0f - kFilterAlpha)
+					+ raw * kFilterAlpha;
 			}
 
-			level = (level - 0.05f) / 0.95f;  // Cut off the last 5% (3.36V)
-
-			if (level > 1) {
-				level = 1;
-			} else if (level < 0) {
-				level = 0;
+			if (m_filteredLevel > 1.0f) {
+				level = 1.0f;
+			} else if (m_filteredLevel < 0.0f) {
+				level = 0.0f;
+			} else {
+				level = m_filteredLevel;
 			}
 			networkConnection.sendBatteryLevel(voltage, level);
 #ifdef BATTERY_LOW_POWER_VOLTAGE
@@ -128,5 +168,60 @@ void BatteryMonitor::Loop() {
 #endif
 		}
 	}
+
+	// ---- 累计使用时间：每 60s 累加一次并持久化 ----
+#if ESP8266
+	if (millis() - m_lastUptimeMark >= 60000UL) {
+		m_lastUptimeMark = millis();
+		m_totalSeconds += 60;
+		// 写 EEPROM（累计值 + magic）
+		EEPROM.put(0, (uint32_t)BATTERY_EEPROM_MAGIC);
+		EEPROM.put(BATTERY_EEPROM_OFFSET_SECONDS, m_totalSeconds);
+		EEPROM.commit();
+	}
+#endif
+
+	// ---- HTTP 上报：每 60s 一次（仅当定义了 REPORT_SERVER_URL 且 WiFi 已连接） ----
+#ifdef REPORT_SERVER_URL
+	if (WiFi.status() == WL_CONNECTED
+		&& (m_lastReportMs == 0 || millis() - m_lastReportMs >= 60000UL)) {
+		m_lastReportMs = millis();
+		reportToServer();
+	}
+#endif
 #endif
 }
+
+#ifdef REPORT_SERVER_URL
+void BatteryMonitor::reportToServer() {
+	HTTPClient http;
+	WiFiClient client;
+
+	// MAC 地址
+	uint8_t mac[6];
+	WiFi.macAddress(mac);
+	char macStr[18];
+	snprintf(macStr, sizeof(macStr), "%02X:%02X:%02X:%02X:%02X:%02X",
+		mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+
+	// 本次开机时长（毫秒→秒）
+	uint32_t bootSec = millis() / 1000UL;
+
+	// JSON 报文（使用 ArduinoJson？无则手拼——先查是否可用）
+	// 简单手拼 JSON 避免额外依赖
+	char payload[256];
+	snprintf(payload, sizeof(payload),
+		"{\"mac\":\"%s\",\"voltage\":%.2f,\"level\":%.3f,"
+		"\"uptime_sec\":%lu,\"total_sec\":%lu}",
+		macStr, voltage, level, (unsigned long)bootSec, (unsigned long)m_totalSeconds);
+
+	if (http.begin(client, REPORT_SERVER_URL)) {
+		http.addHeader("Content-Type", "application/json");
+		int code = http.POST(payload);
+		m_Logger.info("Battery report -> HTTP %d", code);
+		http.end();
+	} else {
+		m_Logger.warn("Battery report: cannot begin HTTP to %s", REPORT_SERVER_URL);
+	}
+}
+#endif

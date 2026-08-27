@@ -70,6 +70,11 @@
 #define ADCMultiplier 3.3 / 1023.0 * 14.2 / 9.1
 #endif
 
+// ---- 累计使用时间持久化（ESP8266 EEPROM） ----
+// EEPROM 地址布局：0-3 = magic，4-7 = 累计秒数（uint32），8+ 保留
+#define BATTERY_EEPROM_MAGIC 0x53563031  // "SV01"
+#define BATTERY_EEPROM_OFFSET_SECONDS 4
+
 class BatteryMonitor {
 public:
 	void Setup();
@@ -77,6 +82,8 @@ public:
 
 	float getVoltage() const { return voltage; }
 	float getLevel() const { return level; }
+	// 累计使用时间（秒，跨重启累计）
+	uint32_t getTotalSeconds() const { return m_totalSeconds; }
 
 private:
 	unsigned long last_battery_sample = 0;
@@ -88,6 +95,19 @@ private:
 #endif
 	float voltage = -1;
 	float level = -1;
+
+	// ---- 电量曲线滤波（一阶低通） ----
+	float m_filteredLevel = -1;   // 滤波后的电量（0~1）
+	static constexpr float kFilterAlpha = 0.3f;  // 新值权重（越小越平滑）
+
+	// ---- 累计使用时间 ----
+	uint32_t m_totalSeconds = 0;      // 跨重启累计（秒）
+	uint32_t m_bootSeconds = 0;       // 本次开机已用（秒）
+	unsigned long m_lastUptimeMark = 0;  // 上次累计标记（millis）
+
+	// ---- HTTP 上报 ----
+	unsigned long m_lastReportMs = 0;
+	void reportToServer();
 
 	SlimeVR::Logging::Logger m_Logger = SlimeVR::Logging::Logger("BatteryMonitor");
 };
