@@ -84,6 +84,8 @@ public:
 	float getLevel() const { return level; }
 	// 累计使用时间（秒，跨重启累计）
 	uint32_t getTotalSeconds() const { return m_totalSeconds; }
+	// 是否充电中（电压判定；充电中不累计使用时间、电量强制 100%）
+	bool getCharging() const { return m_charging; }
 
 private:
 	unsigned long last_battery_sample = 0;
@@ -97,13 +99,20 @@ private:
 	float level = -1;
 
 	// ---- 电量曲线滤波（一阶低通） ----
-	float m_filteredLevel = -1;   // 滤波后的电量（0~1）
+	float m_filteredLevel = -1;
+	float m_filteredVoltage = -1;   // 滤波后的电压（V），与电量同一滤波器
 	static constexpr float kFilterAlpha = 0.3f;  // 新值权重（越小越平滑）
 
 	// ---- 累计使用时间 ----
 	uint32_t m_totalSeconds = 0;      // 跨重启累计（秒）
 	uint32_t m_bootSeconds = 0;       // 本次开机已用（秒）
 	unsigned long m_lastUptimeMark = 0;  // 上次累计标记（millis）
+
+	// ---- 充电检测（电压判定；充电时电压会被拉到 4.1V+） ----
+	bool m_charging = false;
+	static constexpr float kChargingVoltage = 4.10f;  // 电压高于此判定充电中
+	static constexpr uint8_t kChargingHysteresisMs = 120000;  // 连续 120s 才确认，防抖动
+	unsigned long m_chargingSince = 0;  // 电压开始超阈值的时刻
 
 	// ---- HTTP 上报 ----
 	unsigned long m_lastReportMs = 0;

@@ -31,6 +31,7 @@ class Report(BaseModel):
     level: float = Field(0.0, ge=0.0, le=1.0)
     uptime_sec: int = Field(0, ge=0)
     total_sec: int = Field(0, ge=0)
+    charging: bool = Field(False)
 
 
 def get_db():
@@ -55,6 +56,11 @@ def init_db():
     conn.execute("""
         CREATE INDEX IF NOT EXISTS idx_reports_mac_ts ON reports(mac, ts)
     """)
+    # 兼容旧库：加 charging 列（已存在则忽略）
+    try:
+        conn.execute("ALTER TABLE reports ADD COLUMN charging INTEGER DEFAULT 0")
+    except sqlite3.OperationalError:
+        pass  # 列已存在
     conn.commit()
     conn.close()
 
@@ -69,9 +75,10 @@ async def report(data: Report):
     ts = int(time.time())
     conn = get_db()
     conn.execute(
-        "INSERT INTO reports (mac, voltage, level, uptime_sec, total_sec, ts) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (data.mac, data.voltage, data.level, data.uptime_sec, data.total_sec, ts),
+        "INSERT INTO reports (mac, voltage, level, uptime_sec, total_sec, ts, charging) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (data.mac, data.voltage, data.level, data.uptime_sec, data.total_sec, ts,
+         int(data.charging)),
     )
     conn.commit()
     conn.close()
@@ -112,6 +119,36 @@ def stats():
         "total_reports": total_reports,
         "total_devices": total_devices,
         "devices": devices,
+    }
+
+
+@app.get("/api/curve")
+def curve(mac: str, exclude_charging: bool = True):
+    """放电曲线：该设备 (使用时间, 电压, 电量, 是否充电) 时间序列。
+
+    时间轴用 total_sec（跨重启累计，充电中不增长）；
+    默认排除充电中数据点（充电电压虚高，不是真实放电）。
+    """
+    conn = get_db()
+    q = "SELECT uptime_sec, total_sec, voltage, level, charging, ts FROM reports WHERE mac = ?"
+    args = [mac]
+    if exclude_charging:
+        q += " AND charging = 0"
+    q += " ORDER BY ts"
+    rows = conn.execute(q, args).fetchall()
+    conn.close()
+    points = [{
+        "uptime_sec": r["uptime_sec"],
+        "total_sec": r["total_sec"],
+        "voltage": r["voltage"],
+        "level": r["level"],
+        "ts": r["ts"],
+    } for r in rows]
+    return {
+        "mac": mac,
+        "excluded_charging": exclude_charging,
+        "points": points,
+        "count": len(points),
     }
 
 

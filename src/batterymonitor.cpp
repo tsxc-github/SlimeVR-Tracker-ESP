@@ -154,6 +154,32 @@ void BatteryMonitor::Loop() {
 			} else {
 				level = m_filteredLevel;
 			}
+
+			// ---- 充电检测（电压判定） ----
+			// ---- 电压后波水洒 ----
+			// 后波到样重功后波为办，防幕电压后后压后压后
+			if (m_filteredVoltage < 0) {
+				m_filteredVoltage = voltage;
+			} else {
+				m_filteredVoltage = m_filteredVoltage * (1.0f - kFilterAlpha) + voltage * kFilterAlpha;
+			}
+			voltage = m_filteredVoltage;
+
+			if (voltage > kChargingVoltage) {
+				if (m_chargingSince == 0) {
+					m_chargingSince = millis();
+				} else if (!m_charging
+					&& millis() - m_chargingSince >= kChargingHysteresisMs) {
+					m_charging = true;
+					m_Logger.info("Charging detected (%.2fV)", voltage);
+				}
+			} else {
+				m_charging = false;
+				m_chargingSince = 0;
+			}
+			if (m_charging) {
+				level = 1.0f;
+			}
 			networkConnection.sendBatteryLevel(voltage, level);
 #ifdef BATTERY_LOW_POWER_VOLTAGE
 			if (voltage < BATTERY_LOW_POWER_VOLTAGE) {
@@ -173,11 +199,13 @@ void BatteryMonitor::Loop() {
 #if ESP8266
 	if (millis() - m_lastUptimeMark >= 60000UL) {
 		m_lastUptimeMark = millis();
-		m_totalSeconds += 60;
+		if (!m_charging) {
+			m_totalSeconds += 60;
 		// 写 EEPROM（累计值 + magic）
 		EEPROM.put(0, (uint32_t)BATTERY_EEPROM_MAGIC);
 		EEPROM.put(BATTERY_EEPROM_OFFSET_SECONDS, m_totalSeconds);
 		EEPROM.commit();
+		}
 	}
 #endif
 
@@ -212,8 +240,9 @@ void BatteryMonitor::reportToServer() {
 	char payload[256];
 	snprintf(payload, sizeof(payload),
 		"{\"mac\":\"%s\",\"voltage\":%.2f,\"level\":%.3f,"
-		"\"uptime_sec\":%lu,\"total_sec\":%lu}",
-		macStr, voltage, level, (unsigned long)bootSec, (unsigned long)m_totalSeconds);
+		"\"uptime_sec\":%lu,\"total_sec\":%lu,\"charging\":%s}",
+		macStr, voltage, level, (unsigned long)bootSec, (unsigned long)m_totalSeconds,
+		m_charging ? "true" : "false");
 
 	if (http.begin(client, REPORT_SERVER_URL)) {
 		http.addHeader("Content-Type", "application/json");
