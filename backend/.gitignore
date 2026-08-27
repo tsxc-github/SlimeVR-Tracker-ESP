@@ -1,4 +1,4 @@
-# FastAPI 运行时产物
-backend/__pycache__/
-backend/*.pyc
-backend/battery_stats.db
+# FastAPI runtime artifacts
+__pycache__/
+*.pyc
+battery_stats.db
