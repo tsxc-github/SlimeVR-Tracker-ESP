@@ -92,13 +92,8 @@ void SelfTestManager::start() {
 		m_Logger.warn("[SELFTEST] no working raw-sample sensor, drift will FAIL");
 	}
 
-	// WiFi 扫描（与采样并行；断开再扫，扫完由正常流程恢复连接）
-	if (WiFi.status() != WL_CONNECTED) {
-		WiFi.disconnect();
-	}
-	if (wifiProvisioning.isProvisioning()) {
-		wifiProvisioning.stopProvisioning();
-	}
+	// WiFi 扫描：不手动 disconnect，由 SDK scanNetworks 自动处理
+	// （已连接时时不断开，扫描完自动恢复），避免打断 WiFi 凭据保存流程
 	m_WifiStarted = true;
 	m_WifiFinished = false;
 	m_WifiTimeout = false;
