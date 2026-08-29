@@ -31,9 +31,7 @@
 #include <optional>
 
 #include "DirectPinInterface.h"
-#include "I2CPCAInterface.h"
 #include "I2CWireSensorInterface.h"
-#include "MCP23X17PinInterface.h"
 #include "SPIImpl.h"
 #include "SensorInterface.h"
 #include "i2cimpl.h"
@@ -91,9 +89,7 @@ private:
 
 public:
 	inline auto& directPinInterface() { return directPinInterfaces; }
-	inline auto& mcpPinInterface() { return mcpPinInterfaces; }
 	inline auto& i2cWireInterface() { return i2cWireInterfaces; }
-	inline auto& pcaWireInterface() { return pcaWireInterfaces; }
 	inline auto& i2cImpl() { return i2cImpls; }
 	inline auto& directSPIInterface() { return directSPIInterfaces; }
 	inline auto& spiImpl() { return spiImpls; }
@@ -102,9 +98,7 @@ private:
 	SensorInterface<DirectPinInterface, int> directPinInterfaces{[](int pin) {
 		return pin != 255 && pin != -1;
 	}};
-	SensorInterface<MCP23X17PinInterface, Adafruit_MCP23X17*, int> mcpPinInterfaces;
 	SensorInterface<I2CWireSensorInterface, int, int> i2cWireInterfaces;
-	SensorInterface<I2CPCASensorInterface, int, int, int, int> pcaWireInterfaces;
 	SensorInterface<Sensors::I2CImpl, uint8_t> i2cImpls;
 	SensorInterface<DirectSPIInterface, SPIClass, SPISettings> directSPIInterfaces;
 	SensorInterface<Sensors::SPIImpl, DirectSPIInterface*, PinInterface*> spiImpls;

@@ -103,7 +103,7 @@
 		"BOARD_TYPES": {
 			"type": "string",
 			"enum": [
-				"BOARD_SLIMEVR",
+				"BOARD_SLIMEVR", "BOARD_ESP8286",
 				"BOARD_SLIMEVR_V1_2",
 				"BOARD_SLIMEVR_DEV",
 				"BOARD_NODEMCU",

@@ -111,7 +111,7 @@ private:
 	// ---- 充电检测（电压判定；充电时电压会被拉到 4.1V+） ----
 	bool m_charging = false;
 	static constexpr float kChargingVoltage = 4.10f;  // 电压高于此判定充电中
-	static constexpr uint8_t kChargingHysteresisMs = 120000;  // 连续 120s 才确认，防抖动
+	static constexpr uint32_t kChargingHysteresisMs = 120000;  // 连续 120s 才确认，防抖动
 	unsigned long m_chargingSince = 0;  // 电压开始超阈值的时刻
 
 	// ---- HTTP 上报 ----

@@ -31,35 +31,20 @@
 #include "ErroneousSensor.h"
 #include "PinInterface.h"
 #include "SensorManager.h"
-#include "bno055sensor.h"
-#include "bno080sensor.h"
 #include "consts.h"
 #include "globals.h"
-#include "icm20948sensor.h"
 #include "logging/Logger.h"
-#include "mpu6050sensor.h"
-#include "mpu9250sensor.h"
 #include "sensor.h"
 #include "sensorinterface/DirectPinInterface.h"
 #include "sensorinterface/DirectSPIInterface.h"
-#include "sensorinterface/I2CPCAInterface.h"
 #include "sensorinterface/I2CWireSensorInterface.h"
-#include "sensorinterface/MCP23X17PinInterface.h"
 #include "sensorinterface/RegisterInterface.h"
 #include "sensorinterface/SPIImpl.h"
 #include "sensorinterface/SensorInterface.h"
 #include "sensorinterface/SensorInterfaceManager.h"
 #include "sensorinterface/i2cimpl.h"
-#include "softfusion/drivers/bmi160.h"
-#include "softfusion/drivers/bmi270.h"
-#include "softfusion/drivers/icm42688.h"
-#include "softfusion/drivers/icm45605.h"
 #include "softfusion/drivers/icm45686.h"
-#include "softfusion/drivers/lsm6ds3trc.h"
-#include "softfusion/drivers/lsm6dso.h"
-#include "softfusion/drivers/lsm6dsr.h"
 #include "softfusion/drivers/lsm6dsv.h"
-#include "softfusion/drivers/mpu6050.h"
 #include "softfusion/softfusionsensor.h"
 
 #ifndef PRIMARY_IMU_ADDRESS_ONE
@@ -83,20 +68,9 @@
 #endif
 
 namespace SlimeVR::Sensors {
-using SoftFusionLSM6DS3TRC
-	= SoftFusionSensor<SoftFusion::Drivers::LSM6DS3TRC, SFCALIBRATOR>;
-using SoftFusionICM42688
-	= SoftFusionSensor<SoftFusion::Drivers::ICM42688, SFCALIBRATOR>;
-using SoftFusionBMI270 = SoftFusionSensor<SoftFusion::Drivers::BMI270, SFCALIBRATOR>;
 using SoftFusionLSM6DSV = SoftFusionSensor<SoftFusion::Drivers::LSM6DSV, SFCALIBRATOR>;
-using SoftFusionLSM6DSO = SoftFusionSensor<SoftFusion::Drivers::LSM6DSO, SFCALIBRATOR>;
-using SoftFusionLSM6DSR = SoftFusionSensor<SoftFusion::Drivers::LSM6DSR, SFCALIBRATOR>;
-using SoftFusionMPU6050 = SoftFusionSensor<SoftFusion::Drivers::MPU6050, SFCALIBRATOR>;
 using SoftFusionICM45686
 	= SoftFusionSensor<SoftFusion::Drivers::ICM45686, SFCALIBRATOR>;
-using SoftFusionICM45605
-	= SoftFusionSensor<SoftFusion::Drivers::ICM45605, SFCALIBRATOR>;
-using SoftFusionBMI160 = SoftFusionSensor<SoftFusion::Drivers::BMI160, SFCALIBRATOR>;
 class SensorAuto {};
 
 struct SensorBuilder {
@@ -214,16 +188,8 @@ public:
 
 		return checkSensorsPresent<
 			AccessInterface,
-			// SoftFusionLSM6DS3TRC,
-			// SoftFusionICM42688,
-			SoftFusionBMI270,
 			SoftFusionLSM6DSV,
-			SoftFusionLSM6DSO,
-			SoftFusionLSM6DSR,
-			// SoftFusionMPU6050,
-			SoftFusionICM45686,
-			// SoftFusionICM45605
-			BNO085Sensor>(sensorID, sensorInterface, accessInterface);
+			SoftFusionICM45686>(sensorID, sensorInterface, accessInterface);
 	}
 
 	template <typename SensorType, typename AccessInterface>

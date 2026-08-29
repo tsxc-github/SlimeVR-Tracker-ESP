@@ -37,10 +37,6 @@ std::array<SlimeVR::Debugging::Benchmark, 2> sensorLoopBMs{
 SlimeVR::Debugging::Benchmark sensorManagerNetworkingBM{"sensorManager Network"};
 
 void SensorManager::setup() {
-	if (m_MCP.begin_I2C()) {
-		m_Logger.info("MCP initialized");
-	}
-
 	SensorBuilder sensorBuilder = SensorBuilder(this);
 	uint8_t activeSensorCount = sensorBuilder.buildAllSensors();
 

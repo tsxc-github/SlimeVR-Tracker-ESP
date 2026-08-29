@@ -43,7 +43,11 @@
 
 // Debug information
 
+// 可用构建参数覆盖，如 -DLOG_LEVEL=LOG_LEVEL_INFO（编译期剔除更低级别的日志）
+
+#ifndef LOG_LEVEL
 #define LOG_LEVEL LOG_LEVEL_DEBUG
+#endif
 
 #if LOG_LEVEL == LOG_LEVEL_TRACE
 #define DEBUG_SENSOR

@@ -6,19 +6,23 @@ void Logger::setTag(const char* tag) {
 	strcpy(m_Tag, tag);
 }
 
+#if LOG_LEVEL <= LOG_LEVEL_TRACE
 void Logger::trace(const char* format, ...) const {
 	va_list args;
 	va_start(args, format);
 	log(TRACE, format, args);
 	va_end(args);
 }
+#endif
 
+#if LOG_LEVEL <= LOG_LEVEL_DEBUG
 void Logger::debug(const char* format, ...) const {
 	va_list args;
 	va_start(args, format);
 	log(DEBUG, format, args);
 	va_end(args);
 }
+#endif
 
 void Logger::info(const char* format, ...) const {
 	va_list args;

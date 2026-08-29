@@ -26,8 +26,16 @@ public:
 
 	void setTag(const char* tag);
 
+#if LOG_LEVEL <= LOG_LEVEL_TRACE
 	void trace(const char* str, ...) const __attribute__((format(printf, 2, 3)));
+#else
+	void trace(const char*, ...) const __attribute__((format(printf, 2, 3))) {}
+#endif
+#if LOG_LEVEL <= LOG_LEVEL_DEBUG
 	void debug(const char* str, ...) const __attribute__((format(printf, 2, 3)));
+#else
+	void debug(const char*, ...) const __attribute__((format(printf, 2, 3))) {}
+#endif
 	void info(const char* str, ...) const __attribute__((format(printf, 2, 3)));
 	void warn(const char* str, ...) const __attribute__((format(printf, 2, 3)));
 	void error(const char* str, ...) const __attribute__((format(printf, 2, 3)));

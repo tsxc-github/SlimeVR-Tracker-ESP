@@ -46,13 +46,6 @@ uint8_t SensorBuilder::buildAllSensors() {
 	[[maybe_unused]] const auto DIRECT_WIRE = [&](uint8_t scl, uint8_t sda) {
 		return interfaceManager.i2cWireInterface().get(scl, sda);
 	};
-	[[maybe_unused]] const auto MCP_PIN = [&](uint8_t pin) {
-		return interfaceManager.mcpPinInterface().get(&m_Manager->m_MCP, pin);
-	};
-	[[maybe_unused]] const auto PCA_WIRE
-		= [&](uint8_t scl, uint8_t sda, uint8_t addr, uint8_t ch) {
-			  return interfaceManager.pcaWireInterface().get(scl, sda, addr, ch);
-		  };
 	[[maybe_unused]] const auto DIRECT_SPI
 		= [&](uint32_t clockFreq, uint8_t bitOrder, uint8_t dataMode) {
 			  return interfaceManager.directSPIInterface().get(
@@ -73,46 +66,10 @@ uint8_t SensorBuilder::buildAllSensors() {
 std::unique_ptr<::Sensor>
 SensorBuilder::buildSensorDynamically(SensorTypeID type, SensorDefinition sensorDef) {
 	switch (type) {
-		// case SensorTypeID::MPU9250:
-		//	return buildSensor<MPU9250Sensor>(sensorDef);
-		// case SensorTypeID::BNO080:
-		//	return buildSensor<BNO080Sensor>(sensorDef);
-		case SensorTypeID::BNO085:
-			return buildSensor<BNO085Sensor>(sensorDef);
-		// case SensorTypeID::BNO055:
-		//	return buildSensor<BNO055Sensor>(sensorDef);
-		// case SensorTypeID::MPU6050:
-		//	return buildSensor<SoftFusionMPU6050>(
-		//		sensorDef
-		//	);
-		// case SensorTypeID::BNO086:
-		//	return buildSensor<BNO086Sensor>(sensorDef);
-		// case SensorTypeID::BMI160:
-		// 	return buildSensor<BMI160Sensor>(sensorDef);
-		// case SensorTypeID::ICM20948:
-		//	return buildSensor<ICM20948Sensor>(sensorDef);
-		// case SensorTypeID::ICM42688:
-		//	return buildSensor<SoftFusionICM42688>(
-		//		sensorDef
-		//	);
-		case SensorTypeID::BMI270:
-			return buildSensor<SoftFusionBMI270>(sensorDef);
-		// case SensorTypeID::LSM6DS3TRC:
-		//	return buildSensor<SoftFusionLSM6DS3TRC>(
-		//		sensorDef
-		//	);
 		case SensorTypeID::LSM6DSV:
 			return buildSensor<SoftFusionLSM6DSV>(sensorDef);
-		case SensorTypeID::LSM6DSO:
-			return buildSensor<SoftFusionLSM6DSO>(sensorDef);
-		case SensorTypeID::LSM6DSR:
-			return buildSensor<SoftFusionLSM6DSR>(sensorDef);
 		case SensorTypeID::ICM45686:
 			return buildSensor<SoftFusionICM45686>(sensorDef);
-		// case SensorTypeID::ICM45605:
-		//	return buildSensor<SoftFusionICM45605>(
-		//		sensorDef
-		//	);
 		default:
 			m_Manager->m_Logger.error(
 				"Unable to create sensor with type %s (%d)",
