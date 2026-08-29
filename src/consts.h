@@ -182,6 +182,10 @@ enum class TrackerType : uint8_t {
 
 #define CURRENT_CONFIGURATION_VERSION 1
 
+// EEPROM 模拟存储总大小（4KB 扇区）。Configuration 与 batterymonitor 共享同一缓冲，
+// 双方必须以相同 size 调用 EEPROM.begin()（不同 size 重复 begin 会重建/缩水缓冲）。
+#define EEPROM_TOTAL_SIZE 4096
+
 #include "sensors/sensorposition.h"
 
 #endif  // SLIMEVR_CONSTS_H_

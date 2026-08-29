@@ -55,10 +55,9 @@ void BatteryMonitor::Setup() {
 	}
 #endif
 
-	// ---- 累计使用时间：从 RTC memory 恢复（不碰 flash/WiFi 凭据） ----
-	// 糋积使用时间：从 EEPROM 恢复
+	// ---- 累计使用时间：从 EEPROM 恢复（扇区与 Configuration 共享，大小见 consts.h EEPROM_TOTAL_SIZE） ----
 #if ESP8266
-	EEPROM.begin(16);
+	EEPROM.begin(EEPROM_TOTAL_SIZE);
 	uint32_t magic = 0;
 	EEPROM.get(0, magic);
 	if (magic == BATTERY_EEPROM_MAGIC) {
@@ -205,7 +204,7 @@ void BatteryMonitor::Loop() {
 		m_lastUptimeMark = millis();
 		if (!m_charging) {
 			m_totalSeconds += 60;
-			// 写 RTC memory（累计值 + magic），不碷 flash/WiFi 凭据
+			// 写 EEPROM（累计值 + magic）
 			EEPROM.put(0, (uint32_t)BATTERY_EEPROM_MAGIC);
 			EEPROM.put(BATTERY_EEPROM_OFFSET_SECONDS, m_totalSeconds);
 			EEPROM.commit();

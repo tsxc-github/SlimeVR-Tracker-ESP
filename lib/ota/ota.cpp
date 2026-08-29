@@ -57,7 +57,8 @@ void OTA::otaSetup(const char * const otaPassword) {
         else if (error == OTA_RECEIVE_ERROR) Serial.println("Receive Failed");
         else if (error == OTA_END_ERROR) Serial.println("End Failed");
     });
-    ArduinoOTA.begin();
+    // mDNS 已通过 NO_GLOBAL_MDNS 全局剔除；OTA 走 IP 直连（espota.py/espota 协议）
+    ArduinoOTA.begin(false);
 
     Serial.println("[NOTICE] OTA updates allowed");
 }

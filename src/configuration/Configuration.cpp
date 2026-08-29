@@ -23,77 +23,96 @@
 
 #include "Configuration.h"
 
-#include <LittleFS.h>
+#include <EEPROM.h>
 
 #include <cstdint>
-#include <cstring>
 
-#include "../FSHelper.h"
+#include "../utils.h"
 #include "consts.h"
 #include "sensors/SensorToggles.h"
-#include "utils.h"
 
-#define DIR_CALIBRATIONS "/calibrations"
-#define DIR_TEMPERATURE_CALIBRATIONS "/tempcalibrations"
-#define DIR_TOGGLES_OLD "/toggles"
-#define DIR_TOGGLES "/sensortoggles"
+// ---- EEPROM 存储布局（与 batterymonitor 共享同一个 4KB 扇区缓冲）----
+// [0..15]   电池累计使用时间（batterymonitor 专用，勿动）
+// [16..19]  配置区 magic "SVCF"
+// [20..23]  布局总长（防结构体尺寸变化误读，不匹配按全新配置处理）
+// [24..]    DeviceConfig -> SensorConfig x N -> SensorToggleValues x N
+//           -> GyroTemperatureCalibrationConfig x N
+//
+// 注意：EEPROM.begin 必须以 EEPROM_TOTAL_SIZE 调用；用更小的 size 重复 begin
+// 会重建（缩水）缓冲，导致后续大地址读写被静默丢弃（见 EEPROM 库 begin 实现）。
+// 替代 LittleFS 的原因：1MB OTA 需要 ~500KB 暂存空间，应用区必须让出 SPIFFS。
 
 namespace SlimeVR::Configuration {
+namespace {
+constexpr uint32_t EE_CONFIG_MAGIC = 0x53564346;  // "SVCF"
+constexpr size_t EE_MAX_SENSORS = 2;  // 与双 IMU SENSOR_DESC_LIST 保持一致
+
+constexpr size_t EE_OFF_MAGIC = 16;
+constexpr size_t EE_OFF_LAYOUTSIZE = 20;
+constexpr size_t EE_OFF_CONFIG = 24;
+
+constexpr size_t eeSensorAddr(size_t i) {
+	return EE_OFF_CONFIG + sizeof(DeviceConfig) + i * sizeof(SensorConfig);
+}
+
+constexpr size_t eeToggleAddr(size_t i) {
+	return eeSensorAddr(EE_MAX_SENSORS) + i * sizeof(SensorToggleValues);
+}
+
+constexpr size_t eeTempCalAddr(size_t i) {
+	return eeToggleAddr(EE_MAX_SENSORS)
+		 + i * sizeof(GyroTemperatureCalibrationConfig);
+}
+
+constexpr size_t EE_LAYOUT_USED = eeTempCalAddr(EE_MAX_SENSORS);
+
+static_assert(EE_LAYOUT_USED <= EEPROM_TOTAL_SIZE, "EEPROM config area exceeds 4KB sector");
+}  // namespace
+
 void Configuration::setup() {
 	if (m_Loaded) {
 		return;
 	}
 
-	bool status = LittleFS.begin();
-	if (!status) {
-		this->m_Logger.warn("Could not mount LittleFS, formatting");
+	// 幂等：batterymonitor 若先 begin 也是 EEPROM_TOTAL_SIZE
+	EEPROM.begin(EEPROM_TOTAL_SIZE);
 
-		status = LittleFS.format();
-		if (!status) {
-			this->m_Logger.warn("Could not format LittleFS, aborting");
-			return;
-		}
+	uint32_t magic = 0;
+	uint32_t layoutSize = 0;
+	EEPROM.get(EE_OFF_MAGIC, magic);
+	EEPROM.get(EE_OFF_LAYOUTSIZE, layoutSize);
 
-		status = LittleFS.begin();
-		if (!status) {
-			this->m_Logger.error("Could not mount LittleFS, aborting");
-			return;
-		}
+	if (magic != EE_CONFIG_MAGIC || layoutSize != EE_LAYOUT_USED) {
+		m_Logger.info("No valid configuration found, creating new one");
+		m_Config.version = CURRENT_CONFIGURATION_VERSION;
+		m_Sensors.clear();
+		m_SensorToggles.clear();
+		save();
+
+		m_Loaded = true;
+		m_Logger.info("Loaded configuration");
+		return;
 	}
 
-	if (LittleFS.exists("/config.bin")) {
-		m_Logger.trace("Found configuration file");
+	EEPROM.get(EE_OFF_CONFIG, m_Config);
 
-		auto file = LittleFS.open("/config.bin", "r");
+	if (m_Config.version < CURRENT_CONFIGURATION_VERSION) {
+		m_Logger.debug(
+			"Configuration is outdated: v%d < v%d",
+			m_Config.version,
+			CURRENT_CONFIGURATION_VERSION
+		);
 
-		file.read((uint8_t*)&m_Config.version, sizeof(int32_t));
-
-		if (m_Config.version < CURRENT_CONFIGURATION_VERSION) {
-			m_Logger.debug(
-				"Configuration is outdated: v%d < v%d",
+		if (!runMigrations(m_Config.version)) {
+			m_Logger.error(
+				"Failed to migrate configuration from v%d to v%d",
 				m_Config.version,
 				CURRENT_CONFIGURATION_VERSION
 			);
-
-			if (!runMigrations(m_Config.version)) {
-				m_Logger.error(
-					"Failed to migrate configuration from v%d to v%d",
-					m_Config.version,
-					CURRENT_CONFIGURATION_VERSION
-				);
-				return;
-			}
-		} else {
-			m_Logger.info("Found up-to-date configuration v%d", m_Config.version);
+			return;
 		}
-
-		file.seek(0);
-		file.read((uint8_t*)&m_Config, sizeof(DeviceConfig));
-		file.close();
 	} else {
-		m_Logger.info("No configuration file found, creating new one");
-		m_Config.version = CURRENT_CONFIGURATION_VERSION;
-		save();
+		m_Logger.info("Found up-to-date configuration v%d", m_Config.version);
 	}
 
 	loadSensors();
@@ -108,65 +127,39 @@ void Configuration::setup() {
 }
 
 void Configuration::save() {
-	for (size_t i = 0; i < m_Sensors.size(); i++) {
-		SensorConfig config = m_Sensors[i];
-		if (config.type == SensorConfigType::NONE) {
-			continue;
+	for (size_t i = 0; i < EE_MAX_SENSORS; i++) {
+		SensorConfig config{};
+		if (i < m_Sensors.size()) {
+			config = m_Sensors[i];
 		}
-
-		char path[17];
-		sprintf(path, DIR_CALIBRATIONS "/%zu", i);
 
 		m_Logger.trace("Saving sensor config data for %d", i);
+		EEPROM.put(eeSensorAddr(i), config);
 
-		File file = LittleFS.open(path, "w");
-		file.write((uint8_t*)&config, sizeof(SensorConfig));
-		file.close();
-
+		SensorToggleValues toggleValues{};
 		if (i < m_SensorToggles.size()) {
-			sprintf(path, DIR_TOGGLES "/%zu", i);
-
-			m_Logger.trace("Saving sensor toggle state for %d", i);
-
-			file = LittleFS.open(path, "w");
-			auto toggleValues = m_SensorToggles[i].getValues();
-			file.write((uint8_t*)&toggleValues, sizeof(SensorToggleValues));
-			file.close();
-		} else {
-			m_Logger.trace(
-				"Skipping saving toggles for sensor %d, no toggles present",
-				i
-			);
+			toggleValues = m_SensorToggles[i].getValues();
 		}
+		EEPROM.put(eeToggleAddr(i), toggleValues);
 	}
 
-	{
-		File file = LittleFS.open("/config.bin", "w");
-		file.write((uint8_t*)&m_Config, sizeof(DeviceConfig));
-		file.close();
-	}
-
-	// Clean up old toggles directory
-	if (LittleFS.exists(DIR_TOGGLES_OLD)) {
-		char path[17] = DIR_TOGGLES_OLD;
-		char* end = path + strlen(DIR_TOGGLES_OLD);
-		Utils::forEachFile(DIR_TOGGLES_OLD, [&](SlimeVR::Utils::File file) {
-			sprintf(end, "/%s", file.name());
-			LittleFS.remove(path);
-			file.close();
-		});
-		LittleFS.rmdir(DIR_TOGGLES_OLD);
-	}
+	EEPROM.put(EE_OFF_CONFIG, m_Config);
+	EEPROM.put(EE_OFF_MAGIC, EE_CONFIG_MAGIC);
+	EEPROM.put(EE_OFF_LAYOUTSIZE, (uint32_t)EE_LAYOUT_USED);
+	EEPROM.commit();
 
 	m_Logger.debug("Saved configuration");
 }
 
 void Configuration::reset() {
-	LittleFS.format();
+	// 仅清配置窗口，保留电池累计时间（[0..15]）
+	for (size_t addr = EE_OFF_MAGIC; addr < EE_LAYOUT_USED; addr++) {
+		EEPROM.write(addr, 0);
+	}
 
 	m_Sensors.clear();
 	m_SensorToggles.clear();
-	m_Config.version = 1;
+	m_Config.version = CURRENT_CONFIGURATION_VERSION;
 	save();
 
 	m_Logger.debug("Reset configuration");
@@ -215,59 +208,35 @@ void Configuration::setSensorToggles(size_t sensorId, SensorToggleState state) {
 void Configuration::eraseSensors() {
 	m_Sensors.clear();
 
-	SlimeVR::Utils::forEachFile(DIR_CALIBRATIONS, [&](SlimeVR::Utils::File f) {
-		char path[17];
-		sprintf(path, DIR_CALIBRATIONS "/%s", f.name());
-
-		f.close();
-
-		LittleFS.remove(path);
-	});
+	for (size_t i = 0; i < EE_MAX_SENSORS; i++) {
+		EEPROM.put(eeSensorAddr(i), SensorConfig{});
+	}
 
 	save();
 }
 
 void Configuration::loadSensors() {
-	SlimeVR::Utils::forEachFile(DIR_CALIBRATIONS, [&](SlimeVR::Utils::File f) {
-		uint8_t sensorId = strtoul(f.name(), nullptr, 10);
-
-		if (f.size() != sizeof(SensorConfig)) {
-			m_Logger.warn(
-				"Skipping incompatible sensor calibration file index %d (size=%u "
-				"expected=%u)",
-				sensorId,
-				static_cast<unsigned>(f.size()),
-				static_cast<unsigned>(sizeof(SensorConfig))
-			);
-			return;
-		}
-
+	for (size_t i = 0; i < EE_MAX_SENSORS; i++) {
 		SensorConfig sensorConfig{};
-		auto bytesRead = f.read((uint8_t*)&sensorConfig, sizeof(SensorConfig));
-		if (bytesRead != sizeof(SensorConfig)) {
-			m_Logger.warn(
-				"Skipping unreadable sensor calibration file index %d (read=%u "
-				"expected=%u)",
-				sensorId,
-				static_cast<unsigned>(bytesRead),
-				static_cast<unsigned>(sizeof(SensorConfig))
-			);
-			return;
+		EEPROM.get(eeSensorAddr(i), sensorConfig);
+
+		if (sensorConfig.type == SensorConfigType::NONE) {
+			continue;
 		}
 
 		if (sensorConfig.type > SensorConfigType::RUNTIME_CALIBRATION) {
 			m_Logger.warn(
-				"Skipping sensor calibration file index %d with invalid type=%d",
-				sensorId,
+				"Skipping sensor calibration slot %d with invalid type=%d",
+				i,
 				static_cast<int>(sensorConfig.type)
 			);
-			return;
+			continue;
 		}
 
 		m_Logger.debug(
 			"Found sensor calibration for %s at index %d",
 			calibrationConfigTypeToString(sensorConfig.type),
-			sensorId
+			i
 		);
 
 		if (sensorConfig.type == SensorConfigType::BNO0XX) {
@@ -276,88 +245,44 @@ void Configuration::loadSensors() {
 				SensorToggles::MagEnabled,
 				sensorConfig.data.bno0XX.magEnabled
 			);
-			setSensorToggles(sensorId, toggles);
+			setSensorToggles(i, toggles);
 		}
 
-		setSensor(sensorId, sensorConfig);
-	});
-
-	if (LittleFS.exists(DIR_TOGGLES_OLD)) {
-		SlimeVR::Utils::forEachFile(DIR_TOGGLES_OLD, [&](SlimeVR::Utils::File f) {
-			SensorToggleValues values;
-			// Migration for pre 0.7.0 togglestate, the values started at offset 20 and
-			// there were 3 of them
-			f.seek(20);
-			f.read(reinterpret_cast<uint8_t*>(&values), 3);
-
-			uint8_t sensorId = strtoul(f.name(), nullptr, 10);
-			m_Logger.debug("Found sensor toggle state at index %d", sensorId);
-
-			setSensorToggles(sensorId, SensorToggleState{values});
-		});
+		setSensor(i, sensorConfig);
 	}
 
-	SlimeVR::Utils::forEachFile(DIR_TOGGLES, [&](SlimeVR::Utils::File f) {
-		if (f.size() > sizeof(SensorToggleValues)) {
-			return;
-		}
-		SensorToggleValues values;
-		// With the magic of C++ default initialization, the rest of the values should
-		// be their default after reading
-		f.read(reinterpret_cast<uint8_t*>(&values), f.size());
-
-		uint8_t sensorId = strtoul(f.name(), nullptr, 10);
-		m_Logger.debug("Found sensor toggle state at index %d", sensorId);
-
-		setSensorToggles(sensorId, SensorToggleState{values});
-	});
+	for (size_t i = 0; i < EE_MAX_SENSORS; i++) {
+		SensorToggleValues values{};
+		EEPROM.get(eeToggleAddr(i), values);
+		m_Logger.debug("Found sensor toggle state at index %d", i);
+		setSensorToggles(i, SensorToggleState{values});
+	}
 }
 
 bool Configuration::loadTemperatureCalibration(
 	uint8_t sensorId,
 	GyroTemperatureCalibrationConfig& config
 ) {
-	if (!SlimeVR::Utils::ensureDirectory(DIR_TEMPERATURE_CALIBRATIONS)) {
+	if (sensorId >= EE_MAX_SENSORS) {
 		return false;
 	}
 
-	char path[32];
-	sprintf(path, DIR_TEMPERATURE_CALIBRATIONS "/%d", sensorId);
+	// 未写过/已擦除的槽位 type 为全 0xFF 或 NONE，类型不匹配即视为无数据
+	GyroTemperatureCalibrationConfig stored(config.type, config.sensitivityLSB);
+	EEPROM.get(eeTempCalAddr(sensorId), stored);
 
-	if (!LittleFS.exists(path)) {
-		return false;
-	}
-
-	auto f = SlimeVR::Utils::openFile(path, "r");
-	if (f.isDirectory()) {
-		return false;
-	}
-
-	if (f.size() != sizeof(GyroTemperatureCalibrationConfig)) {
-		m_Logger.debug(
-			"Found incompatible sensor temperature calibration (size mismatch) "
-			"sensorId:%d, skipping",
-			sensorId
-		);
-		return false;
-	}
-
-	SensorConfigType storedConfigType;
-	f.read((uint8_t*)&storedConfigType, sizeof(SensorConfigType));
-
-	if (storedConfigType != config.type) {
+	if (stored.type != config.type) {
 		m_Logger.debug(
 			"Found incompatible sensor temperature calibration (expected %s, "
 			"found %s) sensorId:%d, skipping",
 			calibrationConfigTypeToString(config.type),
-			calibrationConfigTypeToString(storedConfigType),
+			calibrationConfigTypeToString(stored.type),
 			sensorId
 		);
 		return false;
 	}
 
-	f.seek(0);
-	f.read((uint8_t*)&config, sizeof(GyroTemperatureCalibrationConfig));
+	config = stored;
 	m_Logger.debug(
 		"Found sensor temperature calibration for %s sensorId:%d",
 		calibrationConfigTypeToString(config.type),
@@ -374,14 +299,14 @@ bool Configuration::saveTemperatureCalibration(
 		return false;
 	}
 
-	char path[32];
-	sprintf(path, DIR_TEMPERATURE_CALIBRATIONS "/%d", sensorId);
+	if (sensorId >= EE_MAX_SENSORS) {
+		return false;
+	}
 
 	m_Logger.trace("Saving temperature calibration data for sensorId:%d", sensorId);
 
-	File file = LittleFS.open(path, "w");
-	file.write((uint8_t*)&config, sizeof(GyroTemperatureCalibrationConfig));
-	file.close();
+	EEPROM.put(eeTempCalAddr(sensorId), config);
+	EEPROM.commit();
 
 	m_Logger.debug("Saved temperature calibration data for sensorId:%i", sensorId);
 	return true;
