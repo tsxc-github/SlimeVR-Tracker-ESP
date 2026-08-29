@@ -199,7 +199,7 @@ def grouped():
 
 @app.get("/")
 def dashboard():
-    return HTML_DASHBOARD
+    return HTMLResponse(content=HTML_DASHBOARD)
 
 
 @app.get("/api/devices")
