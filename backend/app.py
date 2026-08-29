@@ -116,7 +116,7 @@ function render(data) {
       html += '<td>' + (d.total_hours || 0) + ' h</td>';
       html += '<td>' + d.report_count + '</td>';
       html += '<td>' + fmtTs(d.last_report_ts) + '</td>';
-      html += '<td><a class="btn" href="javascript:void(0)" onclick="openCurve('' + esc(d.mac) + '','' + esc(ssid) + '')">📈 曲线</a></td>';
+      html += '<td><button class="btn" onclick="openCurve(&#39;'+ esc(d.mac) + '&#39;,&#39;'+ esc(ssid) + '&#39;)">📈 曲线</button></td>';
       html += '</tr>';
     }
     html += '</table></div>';
