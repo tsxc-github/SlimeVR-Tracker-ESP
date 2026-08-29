@@ -238,12 +238,18 @@ void BatteryMonitor::reportToServer() {
 
 	// JSON 报文（使用 ArduinoJson？无则手拼——先查是否可用）
 	// 简单手拼 JSON 避免额外依赖
-	char payload[256];
+	// 当前连接的 SSID（分组展示用）
+	String ssid = WiFi.SSID();
+	if (ssid.length() > 32) {
+		ssid = ssid.substring(0, 32);
+	}
+
+	char payload[320];
 	snprintf(payload, sizeof(payload),
-		"{\"mac\":\"%s\",\"voltage\":%.2f,\"level\":%.3f,"
+		"{\"mac\":\"%s\",\"ssid\":\"%s\",\"voltage\":%.2f,\"level\":%.3f,"
 		"\"uptime_sec\":%lu,\"total_sec\":%lu,\"charging\":%s}",
-		macStr, voltage, level, (unsigned long)bootSec, (unsigned long)m_totalSeconds,
-		m_charging ? "true" : "false");
+		macStr, ssid.c_str(), voltage, level, (unsigned long)bootSec,
+		(unsigned long)m_totalSeconds, m_charging ? "true" : "false");
 
 	if (http.begin(client, REPORT_SERVER_URL)) {
 		http.addHeader("Content-Type", "application/json");
