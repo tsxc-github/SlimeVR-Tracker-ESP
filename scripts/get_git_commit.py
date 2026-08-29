@@ -1,5 +1,6 @@
 import subprocess
 import os
+from datetime import datetime
 
 revision = ""
 
@@ -16,34 +17,14 @@ else:
     except Exception:
         revision = "NOT_GIT"
 
-tag = ""
-try:
-	tag = subprocess.check_output(["git", "--no-pager", "tag", "--sort", "-taggerdate", "--points-at" , "HEAD"]).strip().decode("utf-8")
-	if tag.startswith("v"):
-		tag = tag[1:]
-except Exception:
-	tag = ""
-
-branch = ""
-try:
-	branch = (
-		subprocess.check_output(["git", "symbolic-ref", "--short", "-q", "HEAD"])
-			.strip()
-			.decode("utf-8")
-	)
-except Exception:
-	branch = ""
-
 output = f"-DGIT_REV='\"{revision}\"'"
 
 fwVersion = os.environ.get("FIRMWARE_VERSION")
 if fwVersion is not None and fwVersion != "":
-	output += f" -DFIRMWARE_VERSION='\"{fwVersion}\"'"
-elif tag != "":
-	output += f" -DFIRMWARE_VERSION='\"{tag}\"'"
-elif branch != "":
-	output += f" -DFIRMWARE_VERSION='\"{branch}\"'"
+    output += f" -DFIRMWARE_VERSION='\"{fwVersion}\"'"
 else:
-	output += f" -DFIRMWARE_VERSION='\"git-{revision}\"'"
+    # 版本号 = 构建时的时间戳（本地时间，格式 YYYYMMDDHHMMSS）
+    timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    output += f" -DFIRMWARE_VERSION='\"{timestamp}\"'"
 
 print(output)
