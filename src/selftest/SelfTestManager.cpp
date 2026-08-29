@@ -94,12 +94,27 @@ void SelfTestManager::start() {
 
 	// WiFi 扫描：不手动 disconnect，由 SDK scanNetworks 自动处理
 	// （已连接时时不断开，扫描完自动恢复），避免打断 WiFi 凭据保存流程
-	m_WifiStarted = true;
-	m_WifiFinished = false;
-	m_WifiTimeout = false;
-	m_WifiAps = 0;
-	m_WifiBestRssi = 0;
-	WiFi.scanNetworks(true);
+	// WiFi 检测：
+	// - 已配网（正常使用）：跳过扫描，保护 WiFi 连接建立
+	//   （SDK scanNetworks 在连接中会强制断开），避免误报错误进 SmartConfig
+	// - 未配网（产线首次）：正常扫描测射频能力
+	if (WiFi.SSID().length() > 0) {
+		// 已配网：跳过扫描，WiFi 检测视为通过
+		m_WifiStarted = true;
+		m_WifiFinished = true;
+		m_WifiTimeout = false;
+		m_WifiAps = 0;
+		m_WifiBestRssi = 0;
+		m_WifiOk = true;
+	} else {
+		// 未配网（产线）：正常扫描
+		m_WifiStarted = true;
+		m_WifiFinished = false;
+		m_WifiTimeout = false;
+		m_WifiAps = 0;
+		m_WifiBestRssi = 0;
+		WiFi.scanNetworks(true);
+	}
 }
 
 bool SelfTestManager::pickSensor() {
