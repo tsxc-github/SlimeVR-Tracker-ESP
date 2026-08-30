@@ -19,15 +19,6 @@ jobs:
         with:
           clang-format-version: "17"
           fallback-style: google
-  #      Disable clang-tidy for now
-  #      - name: Get clang-tidy
-  #        run: |
-  #          apt-get update
-  #          apt-get install -y clang-tidy
-  #      - uses: ZehMatt/clang-tidy-annotations@v1.0.0
-  #        with:
-  #          build_dir: 'build'
-  #          cmake_args: '-G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++'
 
   build:
     runs-on: ubuntu-latest
@@ -54,8 +45,27 @@ jobs:
           python -m pip install --upgrade pip
           pip install --upgrade platformio
 
+      # 版本号：tag 推送用 tag 名（如 v1.0.0），其余用构建时间戳（YYYYMMDDHHMMSS，与固件内置版本格式一致）
+      - name: Compute version
+        id: version
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME}"
+          else
+            VERSION="$(date +%Y%m%d%H%M%S)"
+          fi
+          echo "VERSION=${VERSION}" >> "${GITHUB_ENV}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "Version: ${VERSION}"
+
       - name: Run builds
+        env:
+          FIRMWARE_VERSION: ${{ steps.version.outputs.version }}
         run: python ./ci/build.py
+
+      # 留下版本号（随固件一起上传到 ModelScope 根目录）
+      - name: Write version file
+        run: echo "$VERSION" > build/version.txt
 
       - name: Upload binaries
         uses: actions/upload-artifact@v7
@@ -71,5 +81,38 @@ jobs:
           generate_release_notes: true
           files: |
             ./build/BOARD_SLIMEVR-firmware.bin
-            ./build/BOARD_SLIMEVR_V1_2-firmware.bin
+            ./build/BOARD_ESP8286-firmware.bin
           token: ${{ secrets.CUSTOM_GITHUB_TOKEN }}
+
+      # ---- 上传固件到 ModelScope（xlxgxlxg/slimevr）----
+      # 工具：https://github.com/tsxc-github/modelscope-uploader 的 cli/upload.mjs（零依赖，走 slimevr-lfs Worker 的 Git LFS 通道）
+      # 一次性配置（仓库 Settings → Secrets and variables → Actions）：
+      #   Variables: ESA_API = https://slimevr-lfs.tsxc.workers.dev
+      #   Secrets（可选）: ESA_API_KEY（仅当 Worker 配置了 UPLOAD_API_KEY 时需要）
+      # 触发：push（main 分支或 tag）与手动 workflow_dispatch 时上传；PR 构建不上传。
+      - name: Checkout ModelScope uploader
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@v6
+        with:
+          repository: tsxc-github/modelscope-uploader
+          path: modelscope-uploader
+
+      - name: Upload firmware to ModelScope
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          ESA_API: ${{ vars.ESA_API || 'https://slimevr-lfs.tsxc.workers.dev' }}
+          ESA_API_KEY: ${{ secrets.ESA_API_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-ms
+          # 主控板（BOARD_SLIMEVR）保留根目录 firmware.bin 命名，兼容既有下载链 slimevr.tsxc.xyz/firmware.bin
+          cp build/BOARD_SLIMEVR-firmware.bin dist-ms/firmware.bin
+          cp build/BOARD_ESP8286-firmware.bin dist-ms/BOARD_ESP8286-firmware.bin
+          echo "$VERSION" > dist-ms/version.txt
+          for f in dist-ms/*; do
+            echo "::group::Uploading $(basename "$f") to ModelScope"
+            args=( "modelscope-uploader/cli/upload.mjs" "$f" --api "$ESA_API" )
+            [ -n "${ESA_API_KEY:-}" ] && args+=( --key "$ESA_API_KEY" )
+            node "${args[@]}"
+            echo "::endgroup::"
+          done
