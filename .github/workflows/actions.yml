@@ -90,13 +90,8 @@ jobs:
       #   Variables: ESA_API = https://slimevr-lfs.tsxc.workers.dev
       #   Secrets（可选）: ESA_API_KEY（仅当 Worker 配置了 UPLOAD_API_KEY 时需要）
       # 触发：push（main 分支或 tag）与手动 workflow_dispatch 时上传；PR 构建不上传。
-      - name: Checkout ModelScope uploader
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        uses: actions/checkout@v6
-        with:
-          repository: tsxc-github/modelscope-uploader
-          path: modelscope-uploader
-
+      # 上传脚本 ci/modelscope_upload.mjs 已内置（源自 tsxc-github/modelscope-uploader，零依赖），
+      # 避免工作流访问私有仓库失败。
       - name: Upload firmware to ModelScope
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
@@ -111,7 +106,7 @@ jobs:
           echo "$VERSION" > dist-ms/version.txt
           for f in dist-ms/*; do
             echo "::group::Uploading $(basename "$f") to ModelScope"
-            args=( "modelscope-uploader/cli/upload.mjs" "$f" --api "$ESA_API" )
+            args=( "ci/modelscope_upload.mjs" "$f" --api "$ESA_API" )
             [ -n "${ESA_API_KEY:-}" ] && args+=( --key "$ESA_API_KEY" )
             node "${args[@]}"
             echo "::endgroup::"
